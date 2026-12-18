@@ -3,7 +3,7 @@
 
 import json
 from pathlib import Path
-from datetime import date
+from datetime import date, timedelta
 
 import streamlit as st
 from weather_client import WeatherClient
@@ -43,9 +43,18 @@ st.write(
 
 location_input = st.text_input("Enter a city or town", placeholder="e.g. Abuja")
 activity = st.selectbox("Choose an activity", ActivityRiskAnalyzer.ACTIVITIES)
-selected_date = st.date_input("Forecast date", value=date.today())
+# Open-Meteo's forecast API only covers today and roughly the next 16 days.
+selected_date = st.date_input(
+    "Forecast date",
+    value=date.today(),
+    min_value=date.today(),
+    max_value=date.today() + timedelta(days=15),
+)
 run_button = st.button("Check Weather and Plan", type="primary")
 
+# Streamlit reruns this whole script on every click. Results are kept in
+# st.session_state so they stay on screen when the user ticks a packing item
+# or presses "Save this plan".
 if run_button:
     try:
         location = validate_location(location_input)
@@ -56,50 +65,64 @@ if run_button:
             risk_result = ActivityRiskAnalyzer().analyze(forecast, activity)
             recommendations = RecommendationEngine().recommend(forecast, risk_result)
 
-        st.subheader("Forecast")
-        st.write(forecast.summary())
-        st.metric("Maximum temperature", f"{forecast.temperature:.1f} °C")
-        st.metric("Rain probability", f"{forecast.precipitation_probability}%")
-        st.metric("Wind speed", f"{forecast.wind_speed:.1f} km/h")
-        st.metric("UV index", f"{forecast.uv_index:.1f}")
-
-        st.subheader("Activity Risk")
-        st.write(f"**Activity:** {risk_result['activity']}")
-        st.write(f"**Risk level:** {risk_result['risk']}")
-        for reason in risk_result["reasons"]:
-            st.write(f"- {reason}")
-
-        st.subheader("Recommendations")
-        st.write(f"**Suggested timing:** {recommendations['best_time']}")
-        for advice in recommendations["advice"]:
-            st.write(f"- {advice}")
-
-        st.subheader("Packing Checklist")
-        for item in recommendations["packing_checklist"]:
-            st.checkbox(item, key=f"pack_{item}")
-
-        plan = {
-            "location": forecast.location,
-            "date": forecast.forecast_date,
-            "activity": risk_result["activity"],
-            "risk": risk_result["risk"],
-            "temperature": forecast.temperature,
-            "rain_probability": forecast.precipitation_probability,
-            "wind_speed": forecast.wind_speed,
+        st.session_state["result"] = {
+            "forecast": forecast,
+            "risk_result": risk_result,
             "recommendations": recommendations,
         }
-        if st.button("Save this plan"):
-            save_plan(plan)
-            st.success("Plan saved locally.")
-
     except ValueError as exc:
+        st.session_state.pop("result", None)
         st.error(str(exc))
     except Exception as exc:
+        st.session_state.pop("result", None)
         st.error(
             "The weather service could not complete the request. "
             "Check your internet connection and try again."
         )
         st.caption(f"Technical detail: {exc}")
+
+result = st.session_state.get("result")
+if result:
+    forecast = result["forecast"]
+    risk_result = result["risk_result"]
+    recommendations = result["recommendations"]
+
+    st.subheader("Forecast")
+    st.write(forecast.summary())
+    st.metric("Maximum temperature", f"{forecast.temperature:.1f} °C")
+    st.metric("Rain probability", f"{forecast.precipitation_probability}%")
+    st.metric("Wind speed", f"{forecast.wind_speed:.1f} km/h")
+    st.metric("UV index", f"{forecast.uv_index:.1f}")
+
+    st.subheader("Activity Risk")
+    st.write(f"**Activity:** {risk_result['activity']}")
+    st.write(f"**Risk level:** {risk_result['risk']}")
+    for reason in risk_result["reasons"]:
+        st.write(f"- {reason}")
+    st.info(risk_result["activity_note"])
+
+    st.subheader("Recommendations")
+    st.write(f"**Suggested timing:** {recommendations['best_time']}")
+    for advice in recommendations["advice"]:
+        st.write(f"- {advice}")
+
+    st.subheader("Packing Checklist")
+    for item in recommendations["packing_checklist"]:
+        st.checkbox(item, key=f"pack_{item}")
+
+    plan = {
+        "location": forecast.location,
+        "date": forecast.forecast_date,
+        "activity": risk_result["activity"],
+        "risk": risk_result["risk"],
+        "temperature": forecast.temperature,
+        "rain_probability": forecast.precipitation_probability,
+        "wind_speed": forecast.wind_speed,
+        "recommendations": recommendations,
+    }
+    if st.button("Save this plan"):
+        save_plan(plan)
+        st.success("Plan saved locally.")
 
 st.divider()
 st.subheader("Previously Saved Plans")
